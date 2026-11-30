@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Loads the original ELF image into guest memory at its link address (base 0),
 // applies relocations and resolves imports against the HLE registry.
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -65,12 +65,12 @@ bool runtime_init(const std::string& lib_path) {
     if (!mem::init()) return false;
     hle::run_init_hooks();
 
-    std::ifstream in(lib_path, std::ios::binary);
-    if (!in) {
-        std::fprintf(stderr, "recomp: cannot open %s\n", lib_path.c_str());
+    std::ifstream in(lib_path, std::ios::binary | std::ios::ate);
+    std::vector<uint8_t> f(in ? size_t(std::max<std::streamoff>(in.tellg(), 0)) : 0);
+    if (!in || !in.seekg(0).read(reinterpret_cast<char*>(f.data()), std::streamsize(f.size()))) {
+        std::fprintf(stderr, "recomp: cannot read %s\n", lib_path.c_str());
         return false;
     }
-    const std::vector<uint8_t> f((std::istreambuf_iterator<char>(in)), {});
     if (f.size() < 52 || std::memcmp(f.data(), "\x7f" "ELF", 4) != 0 || rd<uint16_t>(f, 18) != 40) {
         std::fprintf(stderr, "recomp: %s is not an ARM ELF file\n", lib_path.c_str());
         return false;
@@ -93,6 +93,7 @@ bool runtime_init(const std::string& lib_path) {
         if (type != PT_LOAD) continue;
         // The first page (ELF header) stays unmapped so that null pointers fault.
         const uint32_t skip = vaddr < mem::kNullPageEnd ? mem::kNullPageEnd - vaddr : 0;
+        if (memsz > skip && !mem::commit(vaddr + skip, memsz - skip)) return false;
         if (filesz > skip) std::memcpy(g_mem + vaddr + skip, f.data() + off + skip, filesz - skip);
         if (memsz > filesz) std::memset(g_mem + vaddr + filesz, 0, memsz - filesz);
         internal::note_segment(vaddr, memsz);

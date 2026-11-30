@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "host.hpp"
 #include "libc.hpp"
 #include "recomp/game.hpp"
 #include "recomp/vfs.hpp"
@@ -54,9 +55,12 @@ void vfs_add_asset_patch(AssetPatch patch) { asset_patches().push_back(std::move
 std::optional<std::vector<uint8_t>> vfs_read_asset(const std::string& name) {
     std::optional<std::vector<uint8_t>> data;
     if (std::FILE* f = std::fopen((g_asset_root + "/" + name).c_str(), "rb")) {
+        // One allocation of the file's size: no growing copies of large assets.
         std::vector<uint8_t> v;
-        uint8_t buf[65536];
-        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) v.insert(v.end(), buf, buf + n);
+        const int64_t size = hle::host::seek(f, 0, SEEK_END) == 0 ? hle::host::ftell(f) : -1;
+        if (size > 0 && hle::host::seek(f, 0, SEEK_SET) == 0) v.resize(size_t(size));
+        v.resize(std::fread(v.data(), 1, v.size(), f));
+        for (uint8_t buf[65536]; const size_t n = std::fread(buf, 1, sizeof buf, f);) v.insert(v.end(), buf, buf + n);
         std::fclose(f);
         data = std::move(v);
     }

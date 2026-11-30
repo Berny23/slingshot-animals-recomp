@@ -44,6 +44,9 @@ bool commit(void* p, size_t size) {
 
 void discard(void* p, size_t size) { VirtualFree(p, size, MEM_DECOMMIT); }
 
+bool map_file(void*, size_t, std::FILE*) { return false; }
+void unmap_file(void*, size_t) {}
+
 namespace {
 LONG CALLBACK fault_filter(EXCEPTION_POINTERS* e) {
     const DWORD code = e->ExceptionRecord->ExceptionCode;
@@ -137,10 +140,11 @@ int suspended_backtrace(pthread_t thread, void (*stopped)(void*), void* arg, voi
 
 // Horizon maps memory only on request. Usually the heap holds all of the process's
 // memory (the homebrew loader sets it up so): then 2 MiB chunks of the heap are
-// mapped into a reservation in the ASLR region as code memory (read/write) and
-// stay mapped until exit. Where enough memory is left outside the heap and the
-// process may use svcMapPhysicalMemory, the arena lies in the alias region and
-// pages are backed as they are committed (and given back on discard).
+// mapped into a reservation in the ASLR region as code memory (read/write), and a
+// chunk goes back to the heap when a discard covers all of it. Where enough memory
+// is left outside the heap and the process may use svcMapPhysicalMemory, the arena
+// lies in the alias region and pages are backed as they are committed (and given
+// back on discard).
 namespace {
 constexpr size_t kPage = 0x1000;
 constexpr size_t kChunk = 0x200000;
@@ -150,6 +154,11 @@ size_t g_arena_size = 0;
 bool g_physical = false;
 std::mutex g_map_lock;
 std::vector<bool> g_mapped;  // per page (physical) or per chunk (code memory)
+struct CodeChunk {
+    Handle handle = INVALID_HANDLE;
+    void* source = nullptr;  // heap memory behind the chunk
+};
+std::vector<CodeChunk> g_chunks;
 
 bool map_physical_pages(size_t first, size_t count) {
     // Runs of unmapped pages, one call each.
@@ -179,8 +188,21 @@ bool map_code_chunk(size_t chunk) {
         std::free(src);
         return false;
     }
-    g_mapped[chunk] = true;  // the handle and the source stay until exit
+    g_mapped[chunk] = true;
+    g_chunks[chunk] = {h, src};
     return true;
+}
+
+void unmap_code_chunk(size_t chunk) {
+    CodeChunk& c = g_chunks[chunk];
+    if (R_FAILED(svcControlCodeMemory(c.handle, CodeMapOperation_UnmapOwner, g_arena + chunk * kChunk, kChunk, 0))) {
+        std::memset(g_arena + chunk * kChunk, 0, kChunk);  // stays mapped
+        return;
+    }
+    svcCloseHandle(c.handle);
+    std::free(c.source);
+    c = {};
+    g_mapped[chunk] = false;
 }
 }  // namespace
 
@@ -212,6 +234,7 @@ uint8_t* reserve_arena(size_t size, size_t, size_t) {
         if (g_arena) virtmemAddReservation(g_arena, size);
         virtmemUnlock();
         g_mapped.assign(size / kChunk, false);
+        g_chunks.assign(size / kChunk, {});
     }
     g_arena_size = size;
     if (!g_arena) std::fprintf(stderr, "recomp: cannot reserve the guest address space\n");
@@ -237,7 +260,16 @@ void discard(void* p, size_t size) {
     std::lock_guard lk(g_map_lock);
     const size_t begin = size_t(static_cast<uint8_t*>(p) - g_arena), end = begin + size;
     if (!g_physical) {
-        std::memset(p, 0, size);  // read as zeros, as after a new commit
+        // Whole chunks go back to the heap; the rest reads as zeros, as after a new commit.
+        const size_t first = (begin + kChunk - 1) / kChunk, last = end / kChunk;
+        if (first >= last) {
+            std::memset(p, 0, size);
+            return;
+        }
+        std::memset(p, 0, first * kChunk - begin);
+        for (size_t c = first; c < last; ++c)
+            if (g_mapped[c]) unmap_code_chunk(c);
+        std::memset(g_arena + last * kChunk, 0, end - last * kChunk);
         return;
     }
     // Whole pages only; a partly covered page may still hold live guest data.
@@ -254,6 +286,9 @@ void discard(void* p, size_t size) {
         i = j;
     }
 }
+
+bool map_file(void*, size_t, std::FILE*) { return false; }
+void unmap_file(void*, size_t) {}
 
 namespace {
 const char* exception_name(ThreadExceptionDesc d) {
@@ -330,6 +365,19 @@ void discard(void* p, size_t size) {
 #else
     madvise(p, size, MADV_DONTNEED);
 #endif
+}
+
+bool map_file(void* p, size_t size, std::FILE* f) {
+    // Only with 4 KiB host pages: a larger page would also map over the guest memory
+    // that follows.
+    static const bool small_pages = sysconf(_SC_PAGESIZE) == 4096;
+    if (!small_pages || (reinterpret_cast<uintptr_t>(p) & 4095) || size == 0) return false;
+    return mmap(p, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fileno(f), 0) != MAP_FAILED;
+}
+
+void unmap_file(void* p, size_t size) {
+    size = (size + 4095) & ~size_t(4095);
+    mmap(p, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
 }
 
 namespace {

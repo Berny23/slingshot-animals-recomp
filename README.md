@@ -33,7 +33,7 @@ Unofficial static recompilation of Rovio's old Android *Angry Birds* slingshot g
 3. Drop the APK of a [supported version](#supported-versions) onto the window, then build for your favorite platform:
     - **Linux/Windows/macOS**: Press *Build & Install*. Each game then appears in your system as a separate app.
     - **Android**: Select *Build Android APK only...*, choose a location and wait for building to finish. Then copy the generated APK file onto your phone and install it. Advanced users can alternatively install via ADB directly on a connected phone.
-    - **Nintendo Switch (homebrew)**: Select *Build for Nintendo Switch (homebrew)...* wait for building to finish. Then copy the `.nro` file into `switch/` on your SD card and start the game from the Homebrew Menu.
+    - **Nintendo Switch (homebrew)**: Select *Build for Nintendo Switch (homebrew)...* wait for building to finish. Then copy the `.nro` file into `switch/` on your SD card and start the game from the Homebrew Menu. If it does not start, open the Homebrew Menu by holding R while starting any game instead of from the Album, which gives less memory.
 
 Uninstall on Linux: Delete its folder in `~/.local/lib/slingshot-animals-recomp/` (saves are there too) and `~/.local/share/applications/slingshot-<id>.desktop`.
 

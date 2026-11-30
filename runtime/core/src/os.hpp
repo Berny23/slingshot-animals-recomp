@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace recomp::os {
 
@@ -17,6 +18,11 @@ uint8_t* reserve_arena(size_t size, size_t begin, size_t end);
 bool commit(void* p, size_t size);
 // Gives the memory back; the range reads as zeros after the next commit().
 void discard(void* p, size_t size);
+// Maps file `f` from its start copy-on-write over committed memory at `p`, as
+// Android maps an uncompressed asset. False where it cannot; then read the file.
+bool map_file(void* p, size_t size, std::FILE* f);
+// Makes a map_file() range plain memory again.
+void unmap_file(void* p, size_t size);
 
 // Fatal faults (segfault, illegal instruction, ...) call `report` with a
 // description and the faulting address, then end the process.

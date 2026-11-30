@@ -10,6 +10,7 @@
 #include <switch.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -262,7 +263,9 @@ int h_pthread_create(u32 out, u32 attr, u32 start, u32 arg) {
     st32(out, id);  // before the thread runs, as bionic does
 #ifdef __SWITCH__
     // libnx's default thread stack is small for recompiled code, and new threads stay
-    // on the creating thread's core: 4 MiB, and cores 1 and 2 in turn (0 runs the game loop).
+    // on the creating thread's core: the guest's stack size (at least 1 MiB, as bionic's
+    // default), and cores 1 and 2 in turn (0 runs the game loop). The stack is real memory
+    // from the heap here, not reserved address space.
     struct Start {
         std::shared_ptr<Thread> t;
         u32 id, start, arg, stack;
@@ -270,7 +273,7 @@ int h_pthread_create(u32 out, u32 attr, u32 start, u32 arg) {
     auto* s = new Start{t, id, start, arg, stack};
     pthread_attr_t a;
     pthread_attr_init(&a);
-    pthread_attr_setstacksize(&a, 4u << 20);
+    pthread_attr_setstacksize(&a, std::max(stack, 1u << 20));
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     pthread_t handle;
     const int err = pthread_create(&handle, &a, [](void* p) -> void* {

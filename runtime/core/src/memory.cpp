@@ -33,6 +33,7 @@ std::map<uint32_t, uint32_t> g_large;        // large allocation start -> pages
 std::map<uint32_t, uint32_t> g_free_runs;    // free page run start -> pages
 std::multimap<uint32_t, uint32_t> g_free_by_size;  // pages -> start
 uint32_t g_static_next = kHleDataBase;
+uint32_t g_static_committed = kHleDataBase;
 
 uint32_t page_index(uint32_t a) { return (a - kHeapBase) / kPage; }
 
@@ -123,11 +124,10 @@ uint32_t alloc_large_locked(uint32_t size) {
 
 bool init() {
     const size_t size = (size_t(1) << 32) + 2 * kPage;  // + guard for accesses straddling 4 GiB
-    // Everything except the null page is read/write; the heap is committed as it grows.
+    // Everything except the null page may be read/write. The library image, the HLE
+    // data and the heap are committed as they are used.
     g_mem = os::reserve_arena(size, kNullPageEnd, size_t(1) << 32);
-    if (!g_mem || !os::commit(g_mem + kNullPageEnd, kHeapBase - kNullPageEnd) ||
-        !os::commit(g_mem + kHeapEnd, (size_t(1) << 32) - kHeapEnd))
-        return false;
+    if (!g_mem || !os::commit(g_mem + kHeapEnd, (size_t(1) << 32) - kHeapEnd)) return false;
     g_page_class.assign((kHeapEnd - kHeapBase) / kPage, kUnused);
     return true;
 }
@@ -207,12 +207,26 @@ uint32_t realloc(uint32_t a, uint32_t size) {
     return n;
 }
 
+bool commit(uint32_t addr, uint32_t size) {
+    const uint32_t begin = addr & ~(kPage - 1);
+    return os::commit(g_mem + begin, size_t(addr - begin) + size);
+}
+
+bool map_file(uint32_t addr, uint32_t size, std::FILE* f) { return os::map_file(g_mem + addr, size, f); }
+void unmap_file(uint32_t addr, uint32_t size) { os::unmap_file(g_mem + addr, size); }
+
 uint32_t static_alloc(uint32_t size, uint32_t align) {
     std::lock_guard lk(g_lock);
     const uint32_t a = (g_static_next + align - 1) & ~(align - 1);
     if (a + size > kHleDataBase + kHleDataSize) {
         std::fprintf(stderr, "recomp: HLE data area exhausted\n");
         std::abort();
+    }
+    // Committed in steps of 64 KiB.
+    const uint32_t end = (a + size + 0xffff) & ~0xffffu;
+    if (end > g_static_committed) {
+        if (!commit(g_static_committed, end - g_static_committed)) std::abort();
+        g_static_committed = end;
     }
     g_static_next = a + size;
     return a;

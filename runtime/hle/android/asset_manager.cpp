@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // <android/asset_manager.h>: assets come from the extracted APK assets/ directory.
 //
-// An asset is read into guest memory when it is opened, which makes
-// AAsset_getBuffer trivial; the game's assets are small enough for that.
-// A plain script (Lua source or bytecode, from a mod or edited) is opened in the
-// engine's format, encrypted by the game itself, so every loader takes it.
+// Assets are read from their files as the game reads them (music streams stay open
+// for a long time). AAsset_getBuffer maps the file into guest memory as Android
+// does, or reads it where files cannot be mapped. Scripts are read whole when opened: mods patch them, and a plain
+// one (Lua source or bytecode, from a mod or edited) is opened in the engine's
+// format, encrypted by the game itself, so every loader takes it.
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -16,6 +19,7 @@
 #include "recomp/memory.hpp"
 #include "recomp/runtime.hpp"
 #include "recomp/vfs.hpp"
+#include "../libc/host.hpp"
 
 namespace recomp::hle {
 namespace {
@@ -23,9 +27,11 @@ namespace {
 using u32 = uint32_t;
 
 struct Asset {
-    u32 data = 0;
+    u32 data = 0;  // whole asset in guest memory, or 0 while it is read from `file`
     u32 size = 0;
     u32 pos = 0;
+    std::FILE* file = nullptr;
+    bool mapped = false;  // data maps the file
 };
 std::mutex g_lock;
 std::unordered_map<u32, Asset> g_assets;  // keyed by the guest handle
@@ -41,11 +47,33 @@ bool safe_name(const std::string& n) {
 
 u32 h_AAssetManager_fromJava(u32, u32) { return manager(); }
 
+bool is_script(const std::string& n) { return n.size() > 4 && !n.compare(n.size() - 4, 4, ".lua"); }
+
+u32 new_handle(const Asset& a, const std::string& n) {
+    const u32 h = mem::alloc(16, 4);
+    if (trace_enabled("assets")) std::fprintf(stderr, "assets: open %s (%u bytes)\n", n.c_str(), a.size);
+    std::lock_guard lk(g_lock);
+    g_assets[h] = a;
+    return h;
+}
+
 u32 h_AAssetManager_open(u32, u32 name, int) {
     const std::string n = mem::str(name);
     if (!safe_name(n)) return 0;
+    if (!is_script(n)) {
+        if (std::FILE* f = std::fopen((vfs_asset_root() + "/" + n).c_str(), "rb")) {
+            Asset a;
+            a.file = f;
+            const int64_t size = host::seek(f, 0, SEEK_END) == 0 ? host::ftell(f) : -1;
+            if (size >= 0 && size <= 0x7fffffff && host::seek(f, 0, SEEK_SET) == 0) {
+                a.size = u32(size);
+                return new_handle(a, n);
+            }
+            std::fclose(f);
+        }
+    }
     auto bytes = vfs_read_asset(n);
-    if (bytes && n.size() > 4 && !n.compare(n.size() - 4, 4, ".lua") && is_plain_asset(*bytes))
+    if (bytes && is_script(n) && is_plain_asset(*bytes))
         if (auto encoded = encode_script(*bytes, n)) bytes = std::move(encoded);
     if (!bytes) {
         if (trace_enabled("assets")) std::fprintf(stderr, "assets: missing %s\n", n.c_str());
@@ -56,11 +84,7 @@ u32 h_AAssetManager_open(u32, u32 name, int) {
     a.data = mem::alloc(a.size ? a.size : 1, 16);
     if (!a.data) return 0;
     std::memcpy(g_mem + a.data, bytes->data(), a.size);
-    if (trace_enabled("assets")) std::fprintf(stderr, "assets: open %s (%u bytes)\n", n.c_str(), a.size);
-    const u32 h = mem::alloc(16, 4);
-    std::lock_guard lk(g_lock);
-    g_assets[h] = a;
-    return h;
+    return new_handle(a, n);
 }
 
 Asset* find(u32 h) {
@@ -71,6 +95,8 @@ Asset* find(u32 h) {
 void h_AAsset_close(u32 h) {
     std::lock_guard lk(g_lock);
     if (Asset* a = find(h)) {
+        if (a->mapped) mem::unmap_file(a->data, a->size);
+        if (a->file) std::fclose(a->file);
         mem::free(a->data);
         g_assets.erase(h);
         mem::free(h);
@@ -79,7 +105,19 @@ void h_AAsset_close(u32 h) {
 u32 h_AAsset_getBuffer(u32 h) {
     std::lock_guard lk(g_lock);
     Asset* a = find(h);
-    return a ? a->data : 0;
+    if (!a) return 0;
+    if (!a->data) {
+        // Page-aligned, so that the file can be mapped there.
+        const u32 data = mem::alloc(std::max<u32>(a->size, 4096), 4096);
+        if (!data) return 0;
+        a->mapped = mem::map_file(data, a->size, a->file);
+        if (!a->mapped && (host::seek(a->file, 0, SEEK_SET) != 0 || host::fread(g_mem + data, a->size, a->file) != a->size)) {
+            mem::free(data);
+            return 0;
+        }
+        a->data = data;
+    }
+    return a->data;
 }
 int64_t h_AAsset_getLength64(u32 h) {
     std::lock_guard lk(g_lock);
@@ -97,7 +135,12 @@ int h_AAsset_read(u32 h, u32 buf, u32 n) {
     Asset* a = find(h);
     if (!a) return -1;
     if (n > a->size - a->pos) n = a->size - a->pos;
-    std::memcpy(g_mem + buf, g_mem + a->data + a->pos, n);
+    if (a->data) {
+        std::memcpy(g_mem + buf, g_mem + a->data + a->pos, n);
+    } else if (n) {
+        if (host::ftell(a->file) != a->pos && host::seek(a->file, a->pos, SEEK_SET) != 0) return -1;
+        if (host::fread(g_mem + buf, n, a->file) != n) return -1;
+    }
     a->pos += n;
     return int(n);
 }

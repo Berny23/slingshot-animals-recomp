@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 
@@ -30,6 +31,13 @@ uint32_t alloc_zeroed(uint32_t size);
 uint32_t realloc(uint32_t addr, uint32_t size);
 void free(uint32_t addr);
 uint32_t usable_size(uint32_t addr);
+
+// Makes [addr, addr + size) below the heap usable (library segments).
+bool commit(uint32_t addr, uint32_t size);
+// Heap memory at `addr` (page-aligned) shows file `f` from its start, copy-on-write,
+// where the host can map files; false otherwise. unmap_file() before freeing it.
+bool map_file(uint32_t addr, uint32_t size, std::FILE* f);
+void unmap_file(uint32_t addr, uint32_t size);
 
 // Bump allocator for permanent runtime data in the HLE data area.
 uint32_t static_alloc(uint32_t size, uint32_t align = 8);
