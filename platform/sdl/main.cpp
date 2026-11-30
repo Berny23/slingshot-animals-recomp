@@ -55,6 +55,7 @@
 #include "recomp/jni.hpp"
 #include "recomp/runtime.hpp"
 #include "recomp/vfs.hpp"
+#include "save_mirror.hpp"
 #include "sdl_audio.hpp"
 #include "sdl_input.hpp"
 #include "test_script.hpp"
@@ -227,9 +228,8 @@ bool same_files(const std::filesystem::path& from, const std::filesystem::path& 
 
 // The saves' folder `dir`. Saves of earlier versions in `old` are copied there first
 // if `dir` does not exist yet: into <dir>.moving, which is renamed to <dir> once every
-// file is there; with `remove_old` <old> is removed then. If `dir` cannot be made or
-// the copy fails, the saves stay in <old>.
-[[maybe_unused]] std::string adopt_saves(const std::string& old, const std::string& dir, bool remove_old) {
+// file is there. If `dir` cannot be made or the copy fails, the saves stay in <old>.
+[[maybe_unused]] std::string adopt_saves(const std::string& old, const std::string& dir) {
     namespace fs = std::filesystem;
     const fs::path moving = dir + ".moving";
     std::error_code ec;
@@ -247,7 +247,6 @@ bool same_files(const std::filesystem::path& from, const std::filesystem::path& 
         fs::remove_all(moving, ec);
         return old;
     }
-    if (remove_old) fs::remove_all(old, ec);
     std::fprintf(stderr, "host: copied the saves from %s to %s\n", old.c_str(), dir.c_str());
     return dir;
 }
@@ -317,16 +316,15 @@ std::string android_media_dir() {
     return path;
 }
 
-// The saves' folder: <media>/<id>, saves of earlier versions in the app's internal
-// storage (<old>) moved there (see adopt_saves). Without shared storage <old>.
-std::string android_save_dir(const std::string& old) {
+// Where the saves' copy goes: <media>/<id>, "" without shared storage.
+std::string android_save_copy_dir() {
     const std::string media = android_media_dir();
-    if (media.empty()) return old;
+    if (media.empty()) return {};
     std::error_code ec;
     std::filesystem::create_directories(media, ec);
     const std::string nomedia = (std::filesystem::path(media) / ".nomedia").string();
     if (!std::filesystem::exists(nomedia, ec)) SDL_SaveFile(nomedia.c_str(), "", 0);
-    return adopt_saves(old, (std::filesystem::path(media) / recomp::game.id).string(), true);
+    return (std::filesystem::path(media) / recomp::game.id).string();
 }
 
 // DeviceInfoWrapper's values: Display.getRealMetrics (the whole screen, system bars
@@ -574,7 +572,8 @@ int run(int argc, char** argv) {
     if (!slingshot::load_mods(opt.mods, mods)) return 1;
     recomp::vfs_set_asset_root(opt.game_dir + "/assets");
     // Saves: the system's place for app data (on Linux $XDG_DATA_HOME, the runtime's default).
-    // On Android Android/media/<package>, reachable from file managers and over USB.
+    // On Android the app's internal storage, with a copy in Android/media/<package>
+    // (reachable from file managers and over USB; see SaveMirror).
     // An installed game on Windows and Linux keeps them in saves/ next to the executable,
     // so its folder holds everything; the system's place is where they were before.
     std::string root;
@@ -591,12 +590,15 @@ int run(int argc, char** argv) {
     root = recomp::vfs_default_root();
 #endif
 #ifdef __ANDROID__
-    if (opt.data_dir.empty() && !root.empty()) root = android_save_dir(root);
+    std::unique_ptr<slingshot::SaveMirror> save_mirror;
+    if (opt.data_dir.empty() && !root.empty())
+        if (const std::string copy = android_save_copy_dir(); !copy.empty())
+            save_mirror = std::make_unique<slingshot::SaveMirror>(root, copy);
 #elif defined(_WIN32) || defined(__linux__)
     if (const char* base = SDL_GetBasePath(); base && opt.data_dir.empty() && !root.empty()) {
         std::error_code ec;
         if (std::filesystem::equivalent(opt.game_dir, std::string(base) + "game", ec))
-            root = adopt_saves(root, std::string(base) + "saves", false);
+            root = adopt_saves(root, std::string(base) + "saves");
     }
 #endif
     if (!opt.data_dir.empty()) root = opt.data_dir;
@@ -888,10 +890,11 @@ int run(int argc, char** argv) {
                 case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: relayout(); break;
                 case SDL_EVENT_WINDOW_MINIMIZED:
                 case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                    app.pause();
 #ifdef __ANDROID__
                     refresh_rate_surface = nullptr;
+                    if (save_mirror) save_mirror->sync();  // the system may end the app now
 #endif
-                    app.pause();
                     break;
                 case SDL_EVENT_WINDOW_RESTORED:
                 case SDL_EVENT_DID_ENTER_FOREGROUND: app.resume(); break;

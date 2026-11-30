@@ -46,7 +46,7 @@ build/bin/slingshot-<id> [options] [game-dir]
 | `--data <dir>` | Keep the saves in `<dir>` instead of the default folder |
 | `--dump-scripts <dir>` | Write the game's scripts and configs out decrypted |
 
-Saves from where earlier versions kept them, `~/.local/share/slingshot-animals-recomp/<id>/` (or `$XDG_DATA_HOME`) and `%APPDATA%\slingshot-animals-recomp\<id>\`, are copied to `saves/` on the first start; where the game's folder cannot be written, they stay in those places. On Android, saves of earlier versions are moved to the new folder on the first start.
+Saves from where earlier versions kept them, `~/.local/share/slingshot-animals-recomp/<id>/` (or `$XDG_DATA_HOME`) and `%APPDATA%\slingshot-animals-recomp\<id>\`, are copied to `saves/` on the first start; where the game's folder cannot be written, they stay in those places. On Android the game keeps its saves in internal storage and copies them to `Android/media` within a few seconds and when it goes to the background; changes made there are taken at the next start.
 
 ## Modding
 
