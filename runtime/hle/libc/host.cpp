@@ -219,6 +219,7 @@ int rename(const char* from, const char* to) {
     // <file>.tmp and a rename, so nothing would be saved after the first time).
     if (::rename(from, to) == 0) return 0;
     if (errno != EEXIST) return -1;
+    if (std::strcmp(from, to) == 0) return 0;  // onto itself: nothing to do, as in POSIX
     struct stat src{}, dst{};
     if (::stat(from, &src) != 0 || ::stat(to, &dst) != 0) return -1;
     if (S_ISDIR(src.st_mode) != S_ISDIR(dst.st_mode)) {
