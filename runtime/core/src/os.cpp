@@ -8,9 +8,14 @@
 #ifdef _WIN32
 #include <windows.h>
 #elif defined(__SWITCH__)
+#include <malloc.h>
+#include <reent.h>
 #include <switch.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <vector>
 #else
@@ -21,6 +26,10 @@
 #include <execinfo.h>
 #define RECOMP_HAVE_BACKTRACE 1
 #endif
+#endif
+
+#ifdef __SWITCH__
+extern "C" char* fake_heap_end;  // newlib's heap limit, set by libnx
 #endif
 
 namespace recomp::os {
@@ -138,27 +147,31 @@ int suspended_backtrace(pthread_t thread, void (*stopped)(void*), void* arg, voi
 
 #elif defined(__SWITCH__)
 
-// Horizon maps memory only on request. Usually the heap holds all of the process's
-// memory (the homebrew loader sets it up so): then 2 MiB chunks of the heap are
-// mapped into a reservation in the ASLR region as code memory (read/write), and a
-// chunk goes back to the heap when a discard covers all of it. Where enough memory
-// is left outside the heap and the process may use svcMapPhysicalMemory, the arena
-// lies in the alias region and pages are backed as they are committed (and given
-// back on discard).
+// Horizon maps memory only on request. The homebrew loader gives the heap all of the
+// process's memory, so the top of the heap goes back to the system first; then the
+// arena lies in the alias region and pages are backed with svcMapPhysicalMemory as
+// they are committed (and given back on discard). Where that is not allowed, heap
+// memory is mapped into a reservation in the ASLR region as code memory (read/write),
+// in few blocks: the kernel has only about ten code memory objects for all processes.
 namespace {
 constexpr size_t kPage = 0x1000;
-constexpr size_t kChunk = 0x200000;
-constexpr uint64_t kPhysicalMinimum = 256ull << 20;  // free memory outside the heap for svcMapPhysicalMemory
+constexpr size_t kChunk = 0x200000;  // heap size granularity
+constexpr uint64_t kGuestMinimum = 128ull << 20;  // for svcMapPhysicalMemory
+constexpr uint64_t kHostMinimum = 192ull << 20;   // heap left for the host (GL, audio, threads)
+constexpr size_t kLowBlock = 32u << 20;           // smallest first code memory block (library image, HLE data)
+constexpr size_t kLowBlockMax = 1u << 30;
+constexpr size_t kTopRegion = 0xf0000000;         // above: 2 MiB code memory blocks
 uint8_t* g_arena = nullptr;
 size_t g_arena_size = 0;
 bool g_physical = false;
 std::mutex g_map_lock;
-std::vector<bool> g_mapped;  // per page (physical) or per chunk (code memory)
-struct CodeChunk {
-    Handle handle = INVALID_HANDLE;
-    void* source = nullptr;  // heap memory behind the chunk
+std::vector<bool> g_mapped;  // per page, with svcMapPhysicalMemory
+struct CodeBlock {
+    Handle handle;
+    size_t size;
 };
-std::vector<CodeChunk> g_chunks;
+std::map<size_t, CodeBlock> g_blocks;  // code memory: block start -> block
+size_t g_low_end = kLowBlock;          // end of the first code memory block
 
 bool map_physical_pages(size_t first, size_t count) {
     // Runs of unmapped pages, one call each.
@@ -177,32 +190,86 @@ bool map_physical_pages(size_t first, size_t count) {
     return true;
 }
 
-bool map_code_chunk(size_t chunk) {
-    void* src = aligned_alloc(kPage, kChunk);
+// The code memory block holding arena offset `off`: one from 0 that should hold all
+// the game needs, then blocks that double in size, and 2 MiB ones at the top of the
+// address space.
+void block_bounds(size_t off, size_t& begin, size_t& end) {
+    if (off >= kTopRegion) {
+        begin = off & ~(kChunk - 1);
+        end = begin + kChunk;
+    } else if (off < g_low_end) {
+        begin = 0;
+        end = g_low_end;
+    } else {
+        const size_t power = size_t(1) << (63 - __builtin_clzll(off));
+        begin = std::max(power, g_low_end);
+        end = std::min(power * 2, kTopRegion);
+    }
+}
+
+bool map_code_block(size_t begin, size_t size) {
+    // The heap memory stays allocated as long as the block is mapped.
+    void* src = aligned_alloc(kPage, size);
     if (!src) return false;
-    std::memset(src, 0, kChunk);
+    std::memset(src, 0, size);
     Handle h = INVALID_HANDLE;
-    if (R_FAILED(svcCreateCodeMemory(&h, src, kChunk)) ||
-        R_FAILED(svcControlCodeMemory(h, CodeMapOperation_MapOwner, g_arena + chunk * kChunk, kChunk, Perm_Rw))) {
+    Result rc = svcCreateCodeMemory(&h, src, size);
+    if (R_SUCCEEDED(rc)) rc = svcControlCodeMemory(h, CodeMapOperation_MapOwner, g_arena + begin, size, Perm_Rw);
+    std::fprintf(stderr, "recomp: code memory block %zu at 0x%08zx, %zu MiB: 0x%x\n", g_blocks.size() + 1, begin,
+                 size >> 20, rc);
+    if (R_FAILED(rc)) {
         if (h != INVALID_HANDLE) svcCloseHandle(h);
         std::free(src);
         return false;
     }
-    g_mapped[chunk] = true;
-    g_chunks[chunk] = {h, src};
+    g_blocks[begin] = {h, size};
     return true;
 }
+}  // namespace
 
-void unmap_code_chunk(size_t chunk) {
-    CodeChunk& c = g_chunks[chunk];
-    if (R_FAILED(svcControlCodeMemory(c.handle, CodeMapOperation_UnmapOwner, g_arena + chunk * kChunk, kChunk, 0))) {
-        std::memset(g_arena + chunk * kChunk, 0, kChunk);  // stays mapped
-        return;
+namespace {
+uint64_t heap_base() {
+    u64 base = 0;
+    svcGetInfo(&base, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
+    return base;
+}
+
+// Heap that the guest may take, in 2 MiB steps: what the host has not used yet,
+// less a third of it and at least kHostMinimum.
+uint64_t guest_share() {
+    const uintptr_t top = reinterpret_cast<uintptr_t>(sbrk(0)), end = reinterpret_cast<uintptr_t>(fake_heap_end);
+    const uint64_t spare = top < end ? end - top : 0, host = std::max<uint64_t>(kHostMinimum, spare / 3);
+    return spare > host ? (spare - host) & ~uint64_t(kChunk - 1) : 0;
+}
+
+// Gives the unused top of the heap back to the system, keeping room for the host.
+// Returns the bytes given back.
+uint64_t shrink_heap() {
+    __malloc_lock(_REENT);
+    const uintptr_t end = reinterpret_cast<uintptr_t>(fake_heap_end);
+    MemoryInfo info{};
+    u32 page_info = 0;
+    uint64_t cut = 0;
+    // Only if newlib's limit is the end of the heap.
+    if (R_SUCCEEDED(svcQueryMemory(&info, &page_info, end - 1)) && info.type == MemType_Heap &&
+        info.addr + info.size == end) {
+        if (const uint64_t share = guest_share(); share >= kGuestMinimum) {
+            cut = share;
+            void* heap = nullptr;
+            if (R_SUCCEEDED(svcSetHeapSize(&heap, end - cut - heap_base()))) fake_heap_end -= cut;
+            else cut = 0;
+        }
     }
-    svcCloseHandle(c.handle);
-    std::free(c.source);
-    c = {};
-    g_mapped[chunk] = false;
+    __malloc_unlock(_REENT);
+    return cut;
+}
+
+void grow_heap(uint64_t size) {
+    __malloc_lock(_REENT);
+    void* heap = nullptr;
+    if (R_SUCCEEDED(svcSetHeapSize(&heap, reinterpret_cast<uintptr_t>(fake_heap_end) + size - heap_base())))
+        fake_heap_end += size;
+    __malloc_unlock(_REENT);
 }
 }  // namespace
 
@@ -214,27 +281,34 @@ uint8_t* reserve_arena(size_t size, size_t, size_t) {
     u64 total = 0, used = 0;
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    const uint64_t free_memory = total > used ? total - used : 0;
     const uint64_t base = (alias + kChunk - 1) & ~uint64_t(kChunk - 1);
+    uint64_t free_memory = total > used ? total - used : 0, cut = 0;
     Result probe = MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
-    if (alias_size >= size + (base - alias) && free_memory >= kPhysicalMinimum) {
-        probe = svcMapPhysicalMemory(reinterpret_cast<void*>(base), kPage);
-        if (R_SUCCEEDED(probe)) svcUnmapPhysicalMemory(reinterpret_cast<void*>(base), kPage);
+    if (alias_size >= size + (base - alias) && envIsSyscallHinted(0x2c) && envIsSyscallHinted(0x2d)) {
+        if (free_memory < kGuestMinimum) free_memory += cut = shrink_heap();
+        if (free_memory >= kGuestMinimum) {
+            probe = svcMapPhysicalMemory(reinterpret_cast<void*>(base), kPage);
+            if (R_SUCCEEDED(probe)) svcUnmapPhysicalMemory(reinterpret_cast<void*>(base), kPage);
+        }
     }
-    std::fprintf(stderr, "recomp: memory %llu MiB, used %llu MiB, svcMapPhysicalMemory 0x%x\n",
-                 static_cast<unsigned long long>(total >> 20), static_cast<unsigned long long>(used >> 20), probe);
+    if (R_FAILED(probe) && cut) {
+        grow_heap(cut);
+        free_memory -= cut;
+    }
+    std::fprintf(stderr, "recomp: memory %llu MiB, used %llu MiB, free %llu MiB, svcMapPhysicalMemory 0x%x\n",
+                 static_cast<unsigned long long>(total >> 20), static_cast<unsigned long long>(used >> 20),
+                 static_cast<unsigned long long>(free_memory >> 20), probe);
     if (R_SUCCEEDED(probe)) {
         g_arena = reinterpret_cast<uint8_t*>(base);
         g_physical = true;
         g_mapped.assign(size / kPage, false);
     } else if (!envIsSyscallHinted(0x21) ||  // svcSendSyncRequest: no hints from the loader at all
                (envIsSyscallHinted(0x4b) && envIsSyscallHinted(0x4c))) {  // svcCreateCodeMemory, svcControlCodeMemory
+        g_low_end = std::clamp<size_t>(guest_share(), kLowBlock, kLowBlockMax);
         virtmemLock();
         g_arena = static_cast<uint8_t*>(virtmemFindAslr(size, kChunk));
         if (g_arena) virtmemAddReservation(g_arena, size);
         virtmemUnlock();
-        g_mapped.assign(size / kChunk, false);
-        g_chunks.assign(size / kChunk, {});
     }
     g_arena_size = size;
     if (!g_arena) std::fprintf(stderr, "recomp: cannot reserve the guest address space\n");
@@ -249,8 +323,12 @@ bool commit(void* p, size_t size) {
     if (g_physical) {
         ok = map_physical_pages(begin / kPage, (end + kPage - 1) / kPage - begin / kPage);
     } else {
-        for (size_t c = begin / kChunk; ok && c < (end + kChunk - 1) / kChunk; ++c)
-            if (!g_mapped[c]) ok = map_code_chunk(c);
+        for (size_t off = begin; ok && off < end;) {
+            size_t b = 0, e = 0;
+            block_bounds(off, b, e);
+            if (!g_blocks.count(b)) ok = map_code_block(b, e - b);
+            off = e;
+        }
     }
     if (!ok) std::fprintf(stderr, "recomp: out of memory (committing %zu bytes)\n", size);
     return ok;
@@ -258,21 +336,13 @@ bool commit(void* p, size_t size) {
 
 void discard(void* p, size_t size) {
     std::lock_guard lk(g_map_lock);
-    const size_t begin = size_t(static_cast<uint8_t*>(p) - g_arena), end = begin + size;
     if (!g_physical) {
-        // Whole chunks go back to the heap; the rest reads as zeros, as after a new commit.
-        const size_t first = (begin + kChunk - 1) / kChunk, last = end / kChunk;
-        if (first >= last) {
-            std::memset(p, 0, size);
-            return;
-        }
-        std::memset(p, 0, first * kChunk - begin);
-        for (size_t c = first; c < last; ++c)
-            if (g_mapped[c]) unmap_code_chunk(c);
-        std::memset(g_arena + last * kChunk, 0, end - last * kChunk);
+        // Code memory blocks stay; the range reads as zeros, as after a new commit.
+        std::memset(p, 0, size);
         return;
     }
     // Whole pages only; a partly covered page may still hold live guest data.
+    const size_t begin = size_t(static_cast<uint8_t*>(p) - g_arena), end = begin + size;
     const size_t first = (begin + kPage - 1) / kPage, last = end / kPage;
     for (size_t i = first; i < last;) {
         if (!g_mapped[i]) {
