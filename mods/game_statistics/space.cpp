@@ -411,8 +411,16 @@ GameStatisticsPage = lua.Class.create(ui.Frame)
 
 function GameStatisticsPage:init()
     ui.Frame.init(self, 'gameStatisticsPage')
+    self:build()
+end
+
+-- Built again when the screen size changes.
+function GameStatisticsPage:build()
+    self:removeAllChildren()
+    self.rows = nil
     measure_sets()
     local W, H = screenWidth, screenHeight
+    self.builtW, self.builtH = W, H
     self.x, self.y, self.w, self.h = 0, 0, W, H
     rect(self, 0, 0, W, H, 0, 0, 0, 0.6)
     local box = ui.BGBox:new('box')
@@ -461,7 +469,12 @@ function GameStatisticsPage:init()
     self.back = button(self, 'STATISTICS_BACK', 'BTN_ARROW_LEFT', self.area.x0 + 30 * s, by, 0.6 * s)
     self.forward = button(self, 'STATISTICS_FORWARD', 'BTN_ARROW_RIGHT', self.area.x1 - 30 * s, by, 0.6 * s)
     self.pageText = label(self, '', (self.area.x0 + self.area.x1) / 2, by - 12 * s, 'HCENTER')
-    self:showPage(1)
+    self:showPage(self.page or 1)
+end
+
+function GameStatisticsPage:layout(...)
+    if self.builtW ~= screenWidth or self.builtH ~= screenHeight then self:build() end
+    return ui.Frame.layout(self, ...)
 end
 
 function GameStatisticsPage:showPage(page)

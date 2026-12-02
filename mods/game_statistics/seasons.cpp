@@ -416,15 +416,25 @@ GameStatisticsPage = ui.Frame:inherit()
 
 function GameStatisticsPage:init()
     ui.Frame.init(self, {name = 'gameStatisticsPage'})
+    pcall(processor().checkForAchievements, processor())
+    self:build()
+end
+
+-- Built again when the screen size changes.
+function GameStatisticsPage:build()
+    self:removeAllChildren()
+    self.rows = nil
     measure_sets()
     local W, H = screenWidth, screenHeight
     local s = H / 720
+    self.builtW, self.builtH = W, H
     self.x, self.y, self.w, self.h = 0, 0, W, H
-    pcall(processor().checkForAchievements, processor())
     rect(self, 0, 0, W, H, 0, 0, 0, 0.6)
+    -- (the size and position are the box's inside; its border is drawn around them)
     local box = ui.BGBox:new({name = 'box'})
-    box:setSize(W * 0.92, H * 0.92)
-    box.x, box.y = W * 0.04, H * 0.04
+    local l, r, t, b = box:getLeftBlockW(), box:getRightBlockW(), box:getTopBlockH(), box:getBottomBlockH()
+    box:setSize(W * 0.92 - l - r, H * 0.92 - t - b)
+    box.x, box.y = W * 0.04 + l, H * 0.04 + t
     self:addChild(box)
     label(self, text('title'), W / 2, H * 0.07, 'HCENTER', 1, 'FONT_HEADER')
     button(self, 'STATISTICS_CLOSE', 'CLOUD_DIALOG_BUTTON_CLOSE', W * 0.95, H * 0.07, 0.75 * s)
@@ -433,20 +443,20 @@ function GameStatisticsPage:init()
     local left, right = W * 0.08, W * 0.47
     local list = parts()
     local total = statistics.progress(list)
-    local y = H * 0.18
+    local y = H * 0.16
     local percent = label(self, string.format('%d %%', math.floor(total * 100)), right, y, 'RIGHT', 0.8)
     label(self, text('progress'), left, y, 'LEFT', 0.8, nil, right - left - percent.scaledWidth - 12 * s)
-    y = y + 40 * s
+    y = y + 36 * s
     rect(self, left, y, right - left, 22 * s, 0, 0, 0, 0.35)
     rect(self, left + 3 * s, y + 3 * s, math.max((right - left - 6 * s) * total, 0), 16 * s, 1, 0.8, 0.1)
-    y = y + 38 * s
-    local row = 31 * s
+    y = y + 34 * s
+    local row = 29 * s
     for _, p in ipairs(list) do
         local v = label(self, number(p[2]) .. ' / ' .. number(p[3]), right, y, 'RIGHT', 0.65)
         label(self, p[1], left, y, 'LEFT', 0.65, nil, right - left - v.scaledWidth - 10 * s)
         y = y + row
     end
-    y = y + 12 * s
+    y = y + 10 * s
     for _, c in ipairs(counters()) do
         local v = label(self, c[2], right, y, 'RIGHT', 0.65)
         label(self, c[1], left, y, 'LEFT', 0.65, nil, right - left - v.scaledWidth - 10 * s)
@@ -457,7 +467,7 @@ function GameStatisticsPage:init()
     self.list = listed()
     local count = 0
     for _, a in ipairs(self.list) do if unlocked(a) then count = count + 1 end end
-    self.area = {x0 = W * 0.53, x1 = W * 0.92, y = H * 0.18}
+    self.area = {x0 = W * 0.53, x1 = W * 0.92, y = H * 0.16}
     local n = label(self, number(count) .. ' / ' .. number(#self.list), self.area.x1, self.area.y, 'RIGHT', 0.8)
     label(self, text('achievements'), self.area.x0, self.area.y, 'LEFT', 0.8, nil,
           self.area.x1 - self.area.x0 - n.scaledWidth - 12 * s)
@@ -466,7 +476,12 @@ function GameStatisticsPage:init()
     self.back = button(self, 'STATISTICS_BACK', 'BUTTON_ARROW_LEFT', self.area.x0 + 30 * s, by, 0.6 * s)
     self.forward = button(self, 'STATISTICS_FORWARD', 'BUTTON_ARROW_RIGHT', self.area.x1 - 30 * s, by, 0.6 * s)
     self.pageText = label(self, '', (self.area.x0 + self.area.x1) / 2, by - 14 * s, 'HCENTER', 0.65)
-    self:showPage(1)
+    self:showPage(self.page or 1)
+end
+
+function GameStatisticsPage:layout(...)
+    if self.builtW ~= screenWidth or self.builtH ~= screenHeight then self:build() end
+    return ui.Frame.layout(self, ...)
 end
 
 function GameStatisticsPage:showPage(page)

@@ -17,10 +17,10 @@
 //                                             a text or sprite of width ref was measured
 //                                             in; devices that load larger sets get a
 //                                             factor below 1 (1 when nothing is measured)
-//   statistics.match_button(b, other)      -> sizes button b like the menu button other:
-//                                             its scales times other.w / b.w (the trophy
-//                                             sprites are smaller); minScale and maxScale
-//                                             too, which a button returns to after a press
+//   statistics.match_button(b, other)      -> sizes button b like the menu button other
+//                                             (each frame or layout): other's resting scale
+//                                             times other.w / b.w (the trophy sprites are
+//                                             smaller); b's own press animation stays
 #pragma once
 
 namespace slingshot::mods {
@@ -69,9 +69,23 @@ function statistics.set_factor(measured, ref)
 end
 function statistics.match_button(b, other)
     local k = (other.w and b.w and b.w > 0) and other.w / b.w or 1
-    b.scaleX, b.scaleY = (other.scaleX or 1) * k, (other.scaleY or 1) * k
-    if other.minScale then b.minScale = other.minScale * k end
-    if other.maxScale then b.maxScale = other.maxScale * k end
+    if other.minScale then
+        -- scales from minScale (rest) up to maxScale while pressed
+        b.minScale = other.minScale * k
+        b.maxScale = (other.maxScale or other.minScale) * k
+        local s = b.minScale
+        if b.matched then s = math.min(math.max(b.scaleX or s, s), b.maxScale) end
+        b.scaleX, b.scaleY, b.matched = s, s, true
+    else
+        -- scales down from originalScaleX/Y (rest, kept while pressed)
+        local x = (other.originalScaleX or other.scaleX or 1) * k
+        local y = (other.originalScaleY or other.scaleY or 1) * k
+        if b.originalScaleX then
+            b.originalScaleX, b.originalScaleY = x, y
+        else
+            b.scaleX, b.scaleY = x, y
+        end
+    end
 end
 )";
 

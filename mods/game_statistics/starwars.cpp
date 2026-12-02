@@ -335,6 +335,12 @@ end
 local function label(parent, s, x, y, anchor, font, max_width, scale)
     local t = ui.Text:new({name = unique('label'), group = '', text = tostring(s), font = font or g.getFontBasic,
                            hanchor = anchor or 'LEFT', vanchor = 'TOP'})
+    -- One line: clip wraps at textBoxSize / scale and sets textBoxSize to the unscaled width.
+    local clip = t.clip
+    function t:clip(...)
+        self.textBoxSize, self.clippedBoxSize = 100000, nil
+        return clip(self, ...)
+    end
     scale = (scale or 1) * text_k * g.screenHeight / 720
     t:setScale(scale)
     local w = t:getWidth() * scale
@@ -377,9 +383,17 @@ GameStatisticsPage = g.ui.Frame:inherit()
 function GameStatisticsPage:init()
     self.name = 'gameStatisticsPage'
     pcall(g.gameStatisticsCatchUp)
-    measure_sets()
     self.requireInput = true
+    self:build()
+end
+
+-- Built again when the screen size changes.
+function GameStatisticsPage:build()
+    self:removeAllChildren()
+    self.rows = nil
+    measure_sets()
     local W, H = g.screenWidth, g.screenHeight
+    self.builtW, self.builtH = W, H
     local s = H / 720
     rect(self, 0, 0, W, H, 0, 0, 0, 0.6)
     local box = ui.BGBox:new({name = 'box', suffix = 'ACHIEVEMENTS'})
@@ -425,7 +439,12 @@ function GameStatisticsPage:init()
     self.back = button(self, 'STATISTICS_BACK', 'BTN_ARROW_LEFT', self.area.x0 + 30 * s, by, 0.6 * s)
     self.forward = button(self, 'STATISTICS_FORWARD', 'BTN_ARROW_RIGHT', self.area.x1 - 30 * s, by, 0.6 * s)
     self.pageText = label(self, '', (self.area.x0 + self.area.x1) / 2, by - 12 * s, 'HCENTER')
-    self:showPage(1)
+    self:showPage(self.page or 1)
+end
+
+function GameStatisticsPage:layout(...)
+    if self.builtW ~= g.screenWidth or self.builtH ~= g.screenHeight then self:build() end
+    return g.ui.Frame.layout(self, ...)
 end
 
 function GameStatisticsPage:showPage(page)
