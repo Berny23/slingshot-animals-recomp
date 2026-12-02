@@ -344,7 +344,7 @@
       "label": "Tap to skip",
       "group": "Mods",
       "in": "args",
-      "help": "Skips the wait at the end of a level.",
+      "help": "Counts the remaining birds of a won level at once.",
       "choices": [
         {
           "label": "On",
