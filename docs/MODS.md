@@ -19,7 +19,7 @@ All mods but those marked *(off)* are on by default. In the builder, *Advanced* 
 | `offline-tournament` | Seasons | Pig Challenge without servers: weeks open one after another, all weeks replayable after the last |
 | `composite-audio` | Star Wars, Star Wars II | Plays the menu music and power-up sounds again |
 | `offline-assets` | Star Wars II | Starts without the download server ([assets](../README.md#star-wars-ii-assets)) |
-| `audio-quality` | Stella | Stereo sound at 24 kHz, better than on Android |
+| `audio-quality` | Stella | Stereo sound, better than on Android |
 | `seasonal-menu` | Seasons | Before an episode is played, the main menu shows a random episode of the current season instead of Ragnahog. The splash screen shows the logo of the menu's episode instead of the hardcoded Ragnahog picture. `--mod-option seasonal-menu.season=<name>` picks one |
 | `offline-clock` | Star Wars II | Timed features use the device's clock |
 | `ragnahog-progression` | Seasons | Ragnahog's levels open one after another instead of by the dates of December 2016 |

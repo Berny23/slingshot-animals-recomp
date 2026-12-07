@@ -544,7 +544,7 @@
       "label": "Better sound",
       "group": "Mods",
       "in": "args",
-      "help": "Stereo sound at 24 kHz, better than on Android. Only in Stella.",
+      "help": "Stereo sound, better than on Android. Only in Stella.",
       "choices": [
         {
           "label": "On",
