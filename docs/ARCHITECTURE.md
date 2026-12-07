@@ -96,6 +96,7 @@ Each import resolves to a thunk address that `dispatch` routes to a host impleme
 - Callbacks posted to the GL thread run before the next frame.
 - The host calls the entry points in the app's order: `JNI_OnLoad → nativeInit → nativeConfig → nativeResize → (nativeUpdate, nativeRender)*`.
 - Stella's `nativeResize` only resizes the GL context; after it the host calls the virtual `framework::App::resolutionChanged`, which sets the scripts' `screenWidth`/`screenHeight`. The island map sets its level limits (its zoom) only in `onEntry`; `mods/common/stella.cpp`, always built for Stella, sets them again after `screenDimensionsChanges`. It also wraps `native_refreshThemeSystem`, which places a level's theme layers from `gameCamera.resolutionCorrectedCameras`: on screens wider than 16:9 each camera's `top` is moved towards its centre by 16:9 over the screen's aspect ratio during the call, so the foreground bushes sit where they do at 16:9 instead of covering the level.
+- Classic's shop asset profile `mainShopAssets` (`dynamic/default.lua`) lacks `ML_MAIN_MENU`, which holds the egg sprites of the egg tab and the egg opening popup; opened from a level they stay invisible. `mods/common/classic.cpp`, always built for Classic, registers the profile again with it.
 
 ### 3.5 Input
 `platform/sdl/android_input.*` rebuilds the app's input path (`InputDelegator` → `MyInputHandler.handleEvents()`) and calls `nativeInput`, `nativeKeyInput` and `nativeInputAxis` before `nativeUpdate`.
