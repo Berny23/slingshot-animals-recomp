@@ -2,8 +2,9 @@
 // fullscreen: F11 toggles fullscreen. The game handles it as a window resize.
 // --mod-option fullscreen.aspect=<w>:<h> holds the game at that aspect ratio in
 // fullscreen (black bars on wider or taller screens); fullscreen.start=1 opens
-// the window in fullscreen, as does RecompLauncher's Big Picture mode
-// (RECOMPLAUNCHER_MODE=bigpicture) unless fullscreen.start=0.
+// the window in fullscreen, as do RecompLauncher's Big Picture mode
+// (RECOMPLAUNCHER_MODE=bigpicture) and gamescope (Steam Deck Game Mode, which
+// would otherwise scale the window to the screen) unless fullscreen.start=0.
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -38,7 +39,7 @@ public:
         const std::string* v = slingshot::mod_option("fullscreen", "start");
         if (!v) {
             const char* mode = std::getenv("RECOMPLAUNCHER_MODE");
-            return mode && std::string(mode) == "bigpicture";
+            return (mode && std::string(mode) == "bigpicture") || std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
         }
         return *v == "1" || *v == "true" || *v == "yes";
     }
