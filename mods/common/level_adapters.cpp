@@ -142,6 +142,9 @@ function LV.zoom() if toggleZoom then toggleZoom() end end
 
 constexpr const char* kSpace = FRAME_BUTTONS_LUA SCREEN_OF_LUA R"(
 local BAND = 5.4  -- the rubber band's full stretch, physics units
+-- The bird stops at the band's full stretch, but the shot gets stronger until
+-- the finger is 2.2 (straight back) to 2.9 (diagonally) times as far.
+local FULL_SHOT = 2.5
 
 local function menus() return GameSystem and GameSystem.menuManager end
 function LV.playing()
@@ -153,7 +156,7 @@ end
 function LV.bird()
     if not birdReady or selectedBird then return nil end
     local bird = world_bird()
-    if bird then return on_screen(bird, BAND) end
+    if bird then return on_screen(bird, BAND * FULL_SHOT) end
 end
 -- flyingBird stays set after the bird landed.
 function LV.flying() return not birdReady and flyingBird ~= nil and birdSpecialtyAvailable == true end
@@ -164,6 +167,9 @@ function LV.button(name) return find_button(menus() and menus():getRoot(), VALUE
 // Star Wars and Star Wars II.
 #define STAR_WARS_LUA(band) FRAME_BUTTONS_LUA SCREEN_OF_LUA \
     "local BAND = " band "  -- the rubber band's full stretch, physics units, until shootMaxLength is set\n" R"(
+-- The bird stops at the band's full stretch, but the shot gets stronger until
+-- the finger is 2.2 (straight back) to 2.9 (diagonally) times as far.
+local FULL_SHOT = 2.5
 local function root() return menuManager and menuManager.currentRoot end
 function LV.playing()
     local r = root()
@@ -175,7 +181,7 @@ end
 function LV.bird()
     if not birdReady or dragStarted then return nil end
     local bird = world_bird()
-    if bird then return on_screen(bird, shootMaxLength or BAND) end
+    if bird then return on_screen(bird, (shootMaxLength or BAND) * FULL_SHOT) end
 end
 -- flyingBird stays set after the bird landed.
 function LV.flying() return not birdReady and flyingBird ~= nil and birdSpecialtyAvailable == true end
@@ -188,8 +194,6 @@ constexpr const char* kStarWars = STAR_WARS_LUA("5.4");
 constexpr const char* kStarWars2 = STAR_WARS_LUA("0.405");
 
 constexpr const char* kStella = FRAME_BUTTONS_LUA SCREEN_OF_LUA R"(
-local BAND = 1.08  -- a full stretch, in g_slingshot.rubberBandRadius
-
 local function root() return menuManager and menuManager.currentRoot end
 function LV.playing()
     local r = root()
@@ -201,7 +205,8 @@ end
 function LV.bird()
     if not birdReady or dragStarted or not g_slingshot then return nil end
     local bird = world_bird()
-    if bird then return on_screen(bird, BAND * g_slingshot.rubberBandRadius) end
+    -- The shot's power is the band's length over controlRadius.
+    if bird then return on_screen(bird, g_slingshot.controlRadius) end
 end
 -- flyingBird stays set after the bird landed.
 function LV.flying() return not birdReady and flyingBird ~= nil and birdSpecialtyAvailable == true end

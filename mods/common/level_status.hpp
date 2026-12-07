@@ -21,7 +21,7 @@ struct Status {
     bool flying = false;   // a bird flies and a tap triggers its ability
     Point bird;            // the bird ready in the slingshot (on the screen)
     bool release_shoots = false;  // a bird let go at its rest position is shot (no way to put it back)
-    float reach = 0;       // the finger distance of a full stretch
+    float reach = 0;       // the finger distance of the strongest shot
     Point rest;            // where the last bird ready rested, also while it is pulled
     float rest_reach = 0;  // reach there now (the camera may zoom while the bird is pulled)
     Point restart, next;   // the shown restart / next level button
@@ -40,7 +40,7 @@ void toggle_zoom();
 // The adapter of this game: Lua defining
 //   LV.playing()     a level is played, nothing over it
 //   LV.bird()        x, y, reach: the bird ready in the slingshot and the
-//                    finger distance of a full stretch, screen pixels
+//                    finger distance of the strongest shot, screen pixels
 //   LV.flying()      a bird flies and a tap triggers its ability
 //   LV.button(name)  x, y of the shown 'restart' or 'next' button
 //   LV.level()       the level's name

@@ -39,7 +39,7 @@ namespace level = slingshot::mods::level;
 
 constexpr float kDeadzone = 0.15f;
 constexpr float kAimDeadzone = 0.25f;  // stick distance that grabs the bird; below it the bird goes back
-constexpr float kAimLimit = 1.05f;     // the band's reach at full deflection
+constexpr float kAimLimit = 1.2f;      // × reach at full deflection (some games need more on diagonals)
 constexpr float kFastSpeed = 1.1f;     // cursor speed at full deflection, surface heights per second
 constexpr float kSlowSpeed = 0.25f;
 constexpr float kSteerSpeed = 0.9f;    // ability touch, surface heights per second
