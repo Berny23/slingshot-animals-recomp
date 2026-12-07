@@ -320,11 +320,11 @@
       ]
     },
     {
-      "id": "mod-gamepad-pointer",
+      "id": "mod-gamepad-controls",
       "label": "Gamepad play",
       "group": "Mods",
       "in": "args",
-      "help": "The left stick moves a cursor, A taps, triggers zoom, B is Back.",
+      "help": "In a level: left stick aims, A shoots and uses abilities, right stick moves the camera, Y restarts. Elsewhere a stick cursor, A taps.",
       "choices": [
         {
           "label": "On",
@@ -334,7 +334,7 @@
           "label": "Off",
           "args": [
             "--disable-mod",
-            "gamepad-pointer"
+            "gamepad-controls"
           ]
         }
       ]

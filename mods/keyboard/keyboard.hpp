@@ -15,19 +15,7 @@
 //   P                     pause (the same as Esc, the Android back key)
 //   Enter                 level end: next level, or retry
 //
-// The game's script part, KB below, reports where the bird and the buttons are
-// (send); the host makes the touches. Z, which has no touch, goes to the script
-// as a counter in a virtual file.
-//
-// A game's file defines its KB functions in Lua and appends
-// keyboard_lua(adapter) to recomp::game.main_script:
-//   KB.playing()        a level is played, nothing over it
-//   KB.bird()           x, y, reach: the bird ready in the slingshot and the
-//                       finger distance of a full stretch, screen pixels
-//   KB.flying()         a bird flies and a tap triggers its ability
-//   KB.button(name)     x, y of the shown 'restart' or 'next' button
-//   KB.level()          the level's name
-//   KB.zoom()           optional: Z
+// Where the bird and the buttons are comes from common/level_status.hpp.
 #pragma once
 
 #include <SDL3/SDL.h>
@@ -35,81 +23,17 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
-#include <mutex>
 #include <string>
 #include <utility>
 
-#include "common/game_scripts.hpp"
+#include "common/level_status.hpp"
 #include "common/pinch.hpp"
-#include "common/script_link.hpp"
 #include "mod.hpp"
-#include "recomp/game.hpp"
-#include "recomp/vfs.hpp"
 
 namespace slingshot::mods::keyboard {
 
-constexpr const char* kStatusPrefix = "cache/slingshot-keyboard/";
-constexpr const char* kActionsFile = "cache/slingshot-keyboard.lua";
-
-// Lua for menus built from `ui` Frames (children, visible, returnValue):
-// find_button(frame, value) gives the screen position of the shown, enabled
-// button returning `value`. Frames place themselves with getPositionOnScreen or
-// transformToScreen, or else by x, y (the centre of a button) within their
-// parent.
-constexpr const char* kFrameButtonsLua = R"(
-local function find_button(frame, value, left, top)
-    left, top = left or 0, top or 0
-    for _, child in _G.ipairs(frame and frame.children or {}) do
-        if child.visible ~= false then
-            local cx, cy = left + (child.x or 0), top + (child.y or 0)
-            if child.returnValue == value and child.enabled ~= false then
-                local at = child.getPositionOnScreen or child.transformToScreen
-                local x, y = cx, cy
-                if at then x, y = at(child, 0, 0) end
-                if x and x >= 0 and y >= 0 and x < screenWidth and y < screenHeight then return x, y end
-            end
-            local x, y = find_button(child, value, cx, cy)
-            if x then return x, y end
-        end
-    end
-end
-)";
-
-inline std::string keyboard_lua(const std::string& adapter) {
-    return std::string(kEachFrameLua) + "local KB = {}\n" + adapter + R"(
-local STATUS = ')" + kStatusPrefix + R"('
-local ACTIONS = ')" + kActionsFile + R"('
-local seen, last = {}, nil
-local function point(x, y) return G.string.format('%.1f,%.1f', x, y) end
-each_frame(function()
-    local actions = read(ACTIONS)
-    for name, n in G.pairs(G.type(actions) == 'table' and actions or {}) do
-        if n ~= (seen[name] or 0) and KB[name] then KB[name]() end
-        seen[name] = n
-    end
-    local parts = {}
-    if KB.playing() then
-        parts[#parts + 1] = 'p=1'
-        local x, y, reach = KB.bird()
-        if x and (x < 0 or y < 0 or x >= screenWidth or y >= screenHeight) then x = nil end  -- the camera is elsewhere
-        if x then parts[#parts + 1] = 'b=' .. point(x, y) .. G.string.format(',%.1f', reach) end
-        if KB.flying() then parts[#parts + 1] = 'f=1' end
-        parts[#parts + 1] = 'l=' .. G.tostring(KB.level() or ''):gsub('[^%w_]', ''):sub(1, 24)
-    end
-    for key, name in G.pairs({R = 'restart', N = 'next'}) do
-        local x, y = KB.button(name)
-        if x then parts[#parts + 1] = key .. '=' .. point(x, y) end
-    end
-    local status = G.table.concat(parts, ';')
-    if status ~= last then
-        last = status
-        send(STATUS, status)
-    end
-end)
-)";
-}
+using level::Point;
+using level::Status;
 
 // The keys, by the name the host uses.
 enum Key { kSpace, kW, kA, kS, kD, kUp, kDown, kLeft, kRight, kShift, kPlus, kMinus, kZ, kR, kP, kEnter, kKeyCount };
@@ -145,60 +69,9 @@ inline int key_of(const SDL_KeyboardEvent& k) {
     }
 }
 
-struct Point {
-    bool set = false;
-    float x = 0, y = 0;
-};
-
-struct Status {
-    bool playing = false, flying = false;
-    Point bird, restart, next;
-    float reach = 0;
-    std::string level;
-};
-
-inline Status parse_status(const std::string& text) {
-    Status s;
-    size_t i = 0;
-    while (i < text.size()) {
-        size_t end = text.find(';', i);
-        if (end == std::string::npos) end = text.size();
-        const std::string part = text.substr(i, end - i);
-        i = end + 1;
-        if (part.size() < 2 || part[1] != '=') continue;
-        const char* v = part.c_str() + 2;
-        float a = 0, b = 0, c = 0;
-        switch (part[0]) {
-            case 'p': s.playing = true; break;
-            case 'f': s.flying = true; break;
-            case 'l': s.level = v; break;
-            case 'b':
-                if (std::sscanf(v, "%f,%f,%f", &a, &b, &c) == 3) s.bird = {true, a, b}, s.reach = c;
-                break;
-            case 'R':
-            case 'N':
-                if (std::sscanf(v, "%f,%f", &a, &b) == 2) (part[0] == 'R' ? s.restart : s.next) = {true, a, b};
-                break;
-        }
-    }
-    return s;
-}
-
-class Keyboard : public slingshot::Mod {
+class Keyboard final : public slingshot::Mod {
 public:
-    explicit Keyboard(const std::string& adapter) {
-        slingshot::mods::append_lua(recomp::game.main_script, keyboard_lua(adapter));
-        on_script_message(kStatusPrefix, [this](const std::string& text) {
-            std::lock_guard lk(mutex_);
-            const Point bird = status_.bird;
-            status_ = parse_status(text);
-            if (status_.bird.x != bird.x || status_.bird.y != bird.y || !bird.set) bird_moved_ns_ = SDL_GetTicksNS();
-        });
-        recomp::vfs_add_virtual_file(kActionsFile, [this] {
-            std::lock_guard lk(mutex_);
-            return "return {zoom=" + std::to_string(zooms_) + "}";
-        });
-    }
+    Keyboard() { level::install(); }
 
     bool on_event(const SDL_Event& e, ModContext&) override {
         if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) {
@@ -214,17 +87,13 @@ public:
     }
 
     void on_frame(ModContext& ctx) override {
-        Status s;
-        bool bird_still = false;
-        {
-            std::lock_guard lk(mutex_);
-            s = status_;
-            bird_still = SDL_GetTicksNS() - bird_moved_ns_ >= kBirdStillNs;
-        }
+        Status s = level::status();
+        const bool bird_still = SDL_GetTicksNS() - s.bird_moved_ns >= kBirdStillNs;
         // The script reports game pixels; touches are surface pixels.
         const SurfaceRect& a = ctx.screen;
-        for (Point* p : {&s.bird, &s.restart, &s.next}) p->x = a.x + p->x * ctx.screen_scale, p->y = a.y + p->y * ctx.screen_scale;
+        for (Point* p : {&s.bird, &s.rest, &s.restart, &s.next}) p->x = a.x + p->x * ctx.screen_scale, p->y = a.y + p->y * ctx.screen_scale;
         s.reach *= ctx.screen_scale;
+        s.rest_reach *= ctx.screen_scale;
         const float dt = last_ns_ ? std::min((ctx.now_ns - last_ns_) * 1e-9f, 0.1f) : 0.0f;
         last_ns_ = ctx.now_ns;
         std::array<bool, kKeyCount> pressed = pressed_;
@@ -265,10 +134,7 @@ public:
                 return grab(s, ctx);
             }
             if (!down_[kSpace]) want_grab_ = false;
-            if (pressed[kZ]) {
-                std::lock_guard lk(mutex_);
-                ++zooms_;
-            }
+            if (pressed[kZ]) level::toggle_zoom();
             pan(s, dt, ctx);
             const float zoom = float(down_[kPlus]) - float(down_[kMinus]);
             if (zoom != 0 && pan_ < 0) pinch_.zoom(std::exp(zoom * kZoomRate * dt), a.x + a.width * 0.5f, a.y + a.height * 0.5f, ctx.now_ns);
@@ -346,6 +212,7 @@ private:
             last_dy_ = dy_;
             return;
         }
+        if (s.rest.set) anchor_x_ = s.rest.x, anchor_y_ = s.rest.y, reach_ = s.rest_reach;  // the camera moved
         const float speed = (down_[kShift] ? kFineAimSpeed : kAimSpeed) * dt;
         dx_ += axis(kA, kLeft, kD, kRight) * speed;
         dy_ += axis(kW, kUp, kS, kDown) * speed;
@@ -400,10 +267,6 @@ private:
         pan_ = -1;
     }
 
-    std::mutex mutex_;
-    Status status_;
-    unsigned zooms_ = 0;
-    uint64_t bird_moved_ns_ = 0;
     bool want_grab_ = false;
 
     std::array<bool, kKeyCount> down_{}, pressed_{};
@@ -420,11 +283,9 @@ private:
 
 }  // namespace slingshot::mods::keyboard
 
-#define SLINGSHOT_KEYBOARD_MOD(adapter)                                                                      \
+#define SLINGSHOT_KEYBOARD_MOD()                                                                             \
     namespace {                                                                                              \
-    struct GameKeyboard final : slingshot::mods::keyboard::Keyboard {                                        \
-        GameKeyboard() : Keyboard(adapter) {}                                                                \
-    };                                                                                                       \
+    using GameKeyboard = slingshot::mods::keyboard::Keyboard;                                                \
     }                                                                                                        \
     SLINGSHOT_MOD(GameKeyboard, "keyboard",                                                                  \
                   "Play with the keyboard: Space + W A S D to aim and shoot, Space for abilities, arrow keys " \

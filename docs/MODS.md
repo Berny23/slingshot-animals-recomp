@@ -6,7 +6,7 @@ All mods but those marked *(off)* are on by default. In the builder, *Advanced* 
 | --- | --- | --- |
 | `mouse-wheel` | all | Mouse wheel zooms in levels and scrolls menus |
 | `keyboard` | all | Play with the keyboard: hold Space, aim with W A S D or arrows, release to shoot, Space again for the bird's ability (hold it and W A S D or arrows steer aiming abilities); arrows move the camera, + / - zoom, R restarts, P pauses, Enter continues |
-| `gamepad-pointer` | all | Play with a gamepad: the left stick moves a cursor (right stick slowly), A taps, triggers zoom, B is Back |
+| `gamepad-controls` | all | Play with a gamepad. In a level: pull the bird with the left stick, A shoots and uses the bird's ability, right stick or LB / RB move the camera, triggers zoom, X switches the view, Y restarts, Back switches to a cursor. Elsewhere the left stick moves a cursor (right stick slowly) and A taps. B and Start are Back |
 | `tap-to-skip` | all | Tap to count the remaining birds of a won level at once |
 | `fullscreen` | all | F11 toggles fullscreen. `--mod-option fullscreen.start=1` starts in fullscreen (also RecompLauncher's Big Picture mode and gamescope, e.g. Steam Deck Game Mode, unless `=0`), `--mod-option fullscreen.aspect=16:9` keeps the game at 16:9 in fullscreen, with black bars on ultrawide screens |
 | `phone-scale` | Star Wars | On phones, menus and buttons are as large as in the other games |
