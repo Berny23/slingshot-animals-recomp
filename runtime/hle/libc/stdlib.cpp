@@ -52,15 +52,19 @@ u32 h_malloc_usable_size(u32 p) { return mem::usable_size(p); }
 u32 h___errno() { return guest_errno_addr(); }
 
 // ---- sorting with guest comparators
-thread_local u32 t_cmp = 0;
-int cmp_tramp(const void* a, const void* b) {
-    return int32_t(guest_call(t_cmp, {mem::guest(a), mem::guest(b)}));
-}
+// Host qsort may hand the comparator pointers into its own scratch buffer
+// (macOS heapsort does), which the guest cannot address. So the element
+// addresses are sorted while the array stays untouched, then the elements
+// are moved into place.
 void h_qsort(u32 base, u32 n, u32 size, u32 cmp) {
-    const u32 saved = t_cmp;
-    t_cmp = cmp;
-    std::qsort(g_mem + base, n, size, cmp_tramp);
-    t_cmp = saved;
+    if (n < 2 || size == 0) return;
+    std::vector<u32> order(n);
+    for (u32 i = 0; i < n; i++) order[i] = base + i * size;
+    std::stable_sort(order.begin(), order.end(),
+                     [cmp](u32 a, u32 b) { return int32_t(guest_call(cmp, {a, b})) < 0; });
+    std::vector<uint8_t> sorted(size_t(n) * size);
+    for (u32 i = 0; i < n; i++) std::memcpy(&sorted[size_t(i) * size], g_mem + order[i], size);
+    std::memcpy(g_mem + base, sorted.data(), sorted.size());
 }
 u32 h_bsearch(u32 key, u32 base, u32 n, u32 size, u32 cmp) {
     u32 lo = 0, hi = n;
