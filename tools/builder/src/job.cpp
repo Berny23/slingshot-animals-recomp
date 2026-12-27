@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QThread>
 #include <algorithm>
+#include <cmath>
 #include <thread>
 
 #include "devkitpro.hpp"
@@ -388,7 +389,16 @@ bool Job::configure(const QString& build_dir, const QStringList& args, QString& 
     QStringList all = {"-S", source_, "-B", build_dir, "-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=" + ninja_,
                        "-DCMAKE_BUILD_TYPE=Release"};
     all += args;
-    if (run_process(cmake_, all) != 0) {
+    // CMake gives no progress: advance by time, slowing towards the end of the
+    // estimate, so a long first configure does not look stuck.
+    QElapsedTimer clock;
+    clock.start();
+    const double estimate = phases_[kConfigure].estimate;
+    const int code = run_process(cmake_, all, [&](const QString&) {
+        set_phase(kConfigure, 1.0 - std::exp(-clock.elapsed() / 1000.0 / estimate));
+        report({});
+    });
+    if (code != 0) {
         error = cancel_ ? "Cancelled" : "Configuring the build failed.";
         return false;
     }
