@@ -9,13 +9,20 @@ namespace slingshot {
 
 bool SdlAudio::start(const recomp::java::AudioFormat& format, size_t, Fill fill) {
     stop();
+#ifdef __ANDROID__
+    // The guest mixer runs inside the callback; on slower devices it misses AAudio's
+    // low-latency deadlines and the output crackles. A larger buffer avoids the underruns.
+    SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "0");
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "4096");
+#else
+    // A small device buffer: data is mixed on demand, so this is most of the latency the
+    // host adds. (A large request also raises the quantum of a whole PipeWire graph.)
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
+#endif
     if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "host: no audio: %s\n", SDL_GetError());
         return false;
     }
-    // A small device buffer: data is mixed on demand, so this is most of the latency the
-    // host adds. (A large request also raises the quantum of a whole PipeWire graph.)
-    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "512");
     const SDL_AudioSpec spec{format.bits == 8 ? SDL_AUDIO_U8 : SDL_AUDIO_S16LE, format.channels, format.rate};
     fill_ = std::move(fill);
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, callback, this);
